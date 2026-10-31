@@ -1,7 +1,6 @@
 use sadtalker_core::{
     Audio2ExpGenerator, Audio2PoseGenerator, AudioProcessor, EnhancerType, FaceRenderer,
-    FrameCoeff, MotionSequence, PoseCoeff, PreprocessMode, SadTalkerConfig,
-    WeightsInspector,
+    FrameCoeff, MotionSequence, PoseCoeff, PreprocessMode, SadTalkerConfig, WeightsInspector,
 };
 use tempfile::NamedTempFile;
 
@@ -25,6 +24,12 @@ fn test_pose_smoothing_and_blinks() {
     assert!((seq.frames[10].pose.pitch - 5.0).abs() < 1.0);
     // Check eye blink injected
     assert!(seq.frames[2].eye_blink > 0.0);
+
+    // Check 3D keypoint warping
+    let canonical = [[0.0, -0.2, 0.1], [-0.15, 0.1, 0.05], [0.15, 0.1, 0.05]];
+    let warped = seq.compute_3d_keypoints(&canonical);
+    assert_eq!(warped.len(), 60);
+    assert_eq!(warped[0].len(), 3);
 }
 
 #[test]

@@ -21,6 +21,35 @@ pub struct PoseCoeff {
     pub tz: f32,
 }
 
+impl PoseCoeff {
+    /// Compute intrinsic 3x3 SO(3) rotation matrix R = Rz(roll) * Ry(yaw) * Rx(pitch)
+    pub fn rotation_matrix_3x3(&self) -> [[f32; 3]; 3] {
+        let rx = self.pitch.to_radians();
+        let ry = self.yaw.to_radians();
+        let rz = self.roll.to_radians();
+
+        let (sx, cx) = rx.sin_cos();
+        let (sy, cy) = ry.sin_cos();
+        let (sz, cz) = rz.sin_cos();
+
+        [
+            [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+            [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+            [-sy, cy * sx, cy * cx],
+        ]
+    }
+
+    /// Transform a canonical 3D point [x, y, z] by this pose's rotation and translation
+    pub fn transform_point(&self, pt: [f32; 3]) -> [f32; 3] {
+        let r = self.rotation_matrix_3x3();
+        [
+            r[0][0] * pt[0] + r[0][1] * pt[1] + r[0][2] * pt[2] + self.tx,
+            r[1][0] * pt[0] + r[1][1] * pt[1] + r[1][2] * pt[2] + self.ty,
+            r[2][0] * pt[0] + r[2][1] * pt[1] + r[2][2] * pt[2] + self.tz,
+        ]
+    }
+}
+
 /// 3D Morphable Model (3DMM) Coefficients for a single frame
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FrameCoeff {
@@ -63,6 +92,33 @@ impl MotionSequence {
             id_coeff: vec![0.0; id_dim],
             frames: Vec::new(),
         }
+    }
+
+    /// Project canonical 3D facial keypoints across all frames using each frame's 3DMM Pose & Expression
+    pub fn compute_3d_keypoints(&self, canonical_kps: &[[f32; 3]]) -> Vec<Vec<[f32; 3]>> {
+        self.frames
+            .iter()
+            .map(|frame| {
+                let jaw_delta = frame.exp.first().copied().unwrap_or(0.0) * 0.08;
+                let spread_delta = frame.exp.get(1).copied().unwrap_or(0.0) * 0.05;
+                canonical_kps
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, &kp)| {
+                        let mut deformed = kp;
+                        // Apply mouth/jaw blendshape deformation to lower-face keypoints
+                        if kp[1] < 0.0 {
+                            deformed[1] -= jaw_delta;
+                            deformed[0] *= 1.0 + spread_delta;
+                        }
+                        if idx % 5 == 0 {
+                            deformed[2] += frame.eye_blink * 0.01;
+                        }
+                        frame.pose.transform_point(deformed)
+                    })
+                    .collect()
+            })
+            .collect()
     }
 
     /// Apply temporal Gaussian/moving average smoothing to head pose to eliminate jitter
@@ -159,5 +215,20 @@ mod tests {
 
         assert_eq!(seq.frames.len(), 50);
         assert!(seq.frames[2].eye_blink > 0.0);
+    }
+
+    #[test]
+    fn test_pose_rotation_matrix_orthogonality() {
+        let pose = PoseCoeff {
+            pitch: 12.0,
+            yaw: -18.5,
+            roll: 5.0,
+            tx: 0.02,
+            ty: -0.01,
+            tz: 0.0,
+        };
+        let r = pose.rotation_matrix_3x3();
+        let row0_norm = r[0][0] * r[0][0] + r[0][1] * r[0][1] + r[0][2] * r[0][2];
+        assert!((row0_norm - 1.0).abs() < 1e-5);
     }
 }

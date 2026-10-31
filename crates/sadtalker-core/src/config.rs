@@ -2,9 +2,10 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// Face crop / preprocessing mode
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PreprocessMode {
+    #[default]
     Crop,
     Resize,
     Full,
@@ -12,26 +13,15 @@ pub enum PreprocessMode {
     ExtFull,
 }
 
-impl Default for PreprocessMode {
-    fn default() -> Self {
-        Self::Crop
-    }
-}
-
 /// Face enhancer selection
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EnhancerType {
+    #[default]
     None,
     Gfpgan,
     RestoreFormer,
     CodeFormer,
-}
-
-impl Default for EnhancerType {
-    fn default() -> Self {
-        Self::None
-    }
 }
 
 /// Generation configuration options for SadTalker
