@@ -1,5 +1,9 @@
+use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+
+/// Maximum valid pose style index (46-class model: 0..=45)
+pub const MAX_POSE_STYLE: usize = 45;
 
 /// Face crop / preprocessing mode
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -69,5 +73,28 @@ impl Default for SadTalkerConfig {
             ref_pose: None,
             verbose: false,
         }
+    }
+}
+
+impl SadTalkerConfig {
+    /// Validate configuration bounds before running inference
+    pub fn validate(&self) -> Result<()> {
+        if self.pose_style > MAX_POSE_STYLE {
+            bail!(
+                "Invalid pose_style {}: must be in 0..={}",
+                self.pose_style,
+                MAX_POSE_STYLE
+            );
+        }
+        if !self.fps.is_finite() || self.fps <= 0.0 {
+            bail!("Invalid fps {}: must be a positive finite number", self.fps);
+        }
+        if self.size != 256 && self.size != 512 {
+            bail!(
+                "Invalid size {}: supported resolutions are 256 or 512",
+                self.size
+            );
+        }
+        Ok(())
     }
 }

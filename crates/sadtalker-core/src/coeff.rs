@@ -162,6 +162,9 @@ impl MotionSequence {
 
     /// Synthesize natural periodic eye blinks every ~2-4 seconds if no reference provided
     pub fn inject_natural_blinks(&mut self, blink_interval_frames: usize) {
+        if blink_interval_frames == 0 || self.frames.len() < 22 {
+            return;
+        }
         let blink_duration = 5; // 5 frames @ 25fps = 200ms blink duration
         for (i, frame) in self.frames.iter_mut().enumerate() {
             let cycle = i % blink_interval_frames;

@@ -9,6 +9,14 @@ use sadtalker_core::{
 use std::path::PathBuf;
 use std::time::Instant;
 
+fn parse_pose_style(s: &str) -> std::result::Result<usize, String> {
+    let v: usize = s.parse().map_err(|e| format!("invalid pose style: {e}"))?;
+    if v > sadtalker_core::config::MAX_POSE_STYLE {
+        return Err(format!("pose style must be between 0 and {}", sadtalker_core::config::MAX_POSE_STYLE));
+    }
+    Ok(v)
+}
+
 #[derive(Parser, Debug)]
 #[command(
     name = "sadtalker",
@@ -42,7 +50,7 @@ enum Commands {
         size: u32,
 
         /// Pose style preset index (0 to 45)
-        #[arg(long = "pose-style", default_value_t = 0)]
+        #[arg(long = "pose-style", default_value_t = 0, value_parser = parse_pose_style)]
         pose_style: usize,
 
         /// Expression intensity multiplier
@@ -52,6 +60,10 @@ enum Commands {
         /// Enable still mode to minimize head wobble
         #[arg(long = "still")]
         still: bool,
+
+        /// Print wall-clock stage and elapsed times
+        #[arg(long = "profile")]
+        profile: bool,
 
         /// Verbose output logging
         #[arg(short = 'v', long = "verbose")]
@@ -72,13 +84,17 @@ enum Commands {
         #[arg(short = 'o', long = "output", default_value = "motion_coefficients.json")]
         output: PathBuf,
 
-        /// Pose style preset index
-        #[arg(long = "pose-style", default_value_t = 0)]
+        /// Pose style preset index (0 to 45)
+        #[arg(long = "pose-style", default_value_t = 0, value_parser = parse_pose_style)]
         pose_style: usize,
 
         /// Still mode flag
         #[arg(long = "still")]
         still: bool,
+
+        /// Print wall-clock stage and elapsed times
+        #[arg(long = "profile")]
+        profile: bool,
     },
 
     /// Inspect audio tracks, motion coefficient files, or SafeTensors checkpoints
@@ -108,6 +124,7 @@ fn main() -> Result<()> {
             pose_style,
             expression_scale,
             still,
+            profile,
             verbose,
         } => {
             println!("{}", "=== SadTalker Native Rust Pipeline ===".bold().cyan());
@@ -142,7 +159,7 @@ fn main() -> Result<()> {
 
             let start = Instant::now();
             let pipeline = SadTalkerPipeline::new(config);
-            let out_coeff = pipeline.run(&source_image, &driven_audio, &result_dir)?;
+            let out_coeff = pipeline.run_profiled(&source_image, &driven_audio, &result_dir, profile)?;
 
             pb.finish_with_message(format!(
                 "Done in {:.2?}! Coefficients saved to {}",
@@ -157,6 +174,7 @@ fn main() -> Result<()> {
             output,
             pose_style,
             still,
+            profile,
         } => {
             println!("{}", "=== SadTalker Audio2Coeff Extractor ===".bold().cyan());
             let config = SadTalkerConfig {
@@ -166,7 +184,7 @@ fn main() -> Result<()> {
             };
 
             let pipeline = SadTalkerPipeline::new(config);
-            let motion = pipeline.generate_coefficients(&source_image, &driven_audio)?;
+            let motion = pipeline.generate_coefficients_profiled(&source_image, &driven_audio, profile)?;
             motion.save_json(&output)?;
 
             println!(

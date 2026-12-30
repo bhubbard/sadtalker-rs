@@ -1,8 +1,10 @@
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use hound::WavReader;
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
 use std::path::Path;
+use std::process::Command;
+use tempfile::TempDir;
 
 pub const STANDARD_SAMPLE_RATE: u32 = 16000;
 pub const STANDARD_FPS: f32 = 25.0;
@@ -32,11 +34,70 @@ pub struct AudioSequence {
 pub struct AudioProcessor;
 
 impl AudioProcessor {
+    /// Minimum number of 16 kHz samples required for one video frame at `fps`
+    pub fn min_samples_for_frame(fps: f32) -> usize {
+        if !fps.is_finite() || fps <= 0.0 {
+            return SAMPLES_PER_FRAME;
+        }
+        (STANDARD_SAMPLE_RATE as f32 / fps).round().max(1.0) as usize
+    }
+
+    /// Load audio from any readable media file: preserves standard WAVs via `hound`,
+    /// and normalizes other formats (or unsupported WAV encodings) to 16 kHz mono PCM16 via FFmpeg.
+    pub fn load_audio<P: AsRef<Path>>(path: P) -> Result<Vec<f32>> {
+        let p = path.as_ref();
+        let is_wav = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("wav"))
+            .unwrap_or(false);
+
+        if is_wav {
+            if let Ok(samples) = Self::load_wav(p) {
+                return Ok(samples);
+            }
+        }
+
+        let tmp_dir = TempDir::new().context("Failed to create temp dir for audio normalization")?;
+        let dest = tmp_dir.path().join("normalized.wav");
+        let output = Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-y",
+                "-i",
+                p.to_str().unwrap_or(""),
+                "-map",
+                "0:a:0",
+                "-ac",
+                "1",
+                "-ar",
+                &STANDARD_SAMPLE_RATE.to_string(),
+                "-c:a",
+                "pcm_s16le",
+                dest.to_str().unwrap_or(""),
+            ])
+            .output()
+            .with_context(|| format!("Failed to execute ffmpeg to decode {:?}", p))?;
+
+        if !output.status.success() {
+            let err = String::from_utf8_lossy(&output.stderr);
+            bail!(
+                "Cannot decode audio {:?}. Choose a file with a readable audio track: {}",
+                p,
+                err.trim()
+            );
+        }
+
+        Self::load_wav(&dest)
+    }
+
     /// Load WAV audio file and convert to 16kHz mono float buffer
     pub fn load_wav<P: AsRef<Path>>(path: P) -> Result<Vec<f32>> {
         let mut reader = WavReader::open(path.as_ref())
             .with_context(|| format!("Failed to open WAV audio file: {:?}", path.as_ref()))?;
-        
+
         let spec = reader.spec();
         let channels = spec.channels as usize;
         let source_rate = spec.sample_rate;
@@ -88,6 +149,24 @@ impl AudioProcessor {
             output.push(val);
         }
         output
+    }
+
+    /// Validate that audio covers at least one video frame, then extract per-frame features
+    pub fn extract_features_checked(samples: &[f32], fps: f32) -> Result<AudioSequence> {
+        if !fps.is_finite() || fps <= 0.0 {
+            bail!("Invalid fps {}: must be a positive finite number", fps);
+        }
+        let min_samples = Self::min_samples_for_frame(fps);
+        if samples.len() < min_samples {
+            bail!(
+                "Audio must contain at least one video frame ({:.3} seconds / {} samples at {} Hz, got {} samples)",
+                1.0 / fps,
+                min_samples,
+                STANDARD_SAMPLE_RATE,
+                samples.len()
+            );
+        }
+        Ok(Self::extract_features(samples, fps))
     }
 
     /// Process audio into frame-synchronized features at standard 25 FPS

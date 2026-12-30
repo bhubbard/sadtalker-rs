@@ -1,6 +1,7 @@
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use safetensors::SafeTensors;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -41,6 +42,55 @@ impl WeightsInspector {
         }
 
         infos.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(infos)
+    }
+
+    /// Normalize a checkpoint directory path by trimming whitespace and surrounding quotes
+    pub fn normalize_checkpoint_dir(directory: &str) -> Result<PathBuf> {
+        let mut trimmed = directory.trim();
+        if trimmed.len() >= 2
+            && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+                || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+        {
+            trimmed = &trimmed[1..trimmed.len() - 1];
+        }
+        if trimmed.is_empty() {
+            bail!("Checkpoint directory path cannot be empty");
+        }
+        Ok(PathBuf::from(trimmed))
+    }
+
+    /// Validate that a SafeTensors checkpoint exists, is non-empty, parses cleanly,
+    /// and contains all required top-level tensor groups (e.g. `audio2pose`, `audio2exp`).
+    pub fn validate_safetensors<P: AsRef<Path>>(
+        path: P,
+        required_groups: &[&str],
+    ) -> Result<Vec<TensorInfo>> {
+        let p = path.as_ref();
+        let meta = std::fs::metadata(p)
+            .with_context(|| format!("Missing checkpoint file: {:?}", p))?;
+        if !meta.is_file() || meta.len() == 0 {
+            bail!("Checkpoint file is empty or not a regular file: {:?}", p);
+        }
+
+        let infos = Self::inspect_safetensors(p)?;
+        if !required_groups.is_empty() {
+            let groups: HashSet<&str> = infos
+                .iter()
+                .filter_map(|t| t.name.split('.').next())
+                .collect();
+            let missing: Vec<&&str> = required_groups
+                .iter()
+                .filter(|g| !groups.contains(**g))
+                .collect();
+            if !missing.is_empty() {
+                bail!(
+                    "Incomplete SadTalker checkpoint {:?}. Missing tensor groups: {:?}",
+                    p,
+                    missing
+                );
+            }
+        }
         Ok(infos)
     }
 

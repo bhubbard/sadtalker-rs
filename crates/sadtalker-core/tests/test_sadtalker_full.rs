@@ -105,3 +105,75 @@ fn test_weights_inspector_invalid_path() {
     let res = WeightsInspector::inspect_safetensors("/invalid/path/sadtalker.safetensors");
     assert!(res.is_err());
 }
+
+#[test]
+fn test_config_validation_bounds() {
+    let mut config = SadTalkerConfig::default();
+    assert!(config.validate().is_ok());
+
+    config.pose_style = 45;
+    assert!(config.validate().is_ok());
+
+    config.pose_style = 46;
+    assert!(config.validate().is_err());
+
+    config.pose_style = 0;
+    config.fps = 0.0;
+    assert!(config.validate().is_err());
+
+    config.fps = 25.0;
+    config.size = 128;
+    assert!(config.validate().is_err());
+}
+
+#[test]
+fn test_short_clip_blink_guard() {
+    // Upstream #1077: clips shorter than 22 frames skip random blink injection
+    let mut short_seq = MotionSequence::new(25.0, 80);
+    for i in 0..21 {
+        short_seq.frames.push(FrameCoeff::new_neutral(i));
+    }
+    short_seq.total_frames = 21;
+    short_seq.inject_natural_blinks(60);
+    assert!(short_seq.frames.iter().all(|f| f.eye_blink == 0.0));
+
+    // Zero interval must not panic
+    let mut normal_seq = MotionSequence::new(25.0, 80);
+    for i in 0..30 {
+        normal_seq.frames.push(FrameCoeff::new_neutral(i));
+    }
+    normal_seq.inject_natural_blinks(0);
+    assert!(normal_seq.frames.iter().all(|f| f.eye_blink == 0.0));
+}
+
+#[test]
+fn test_subframe_audio_rejected() {
+    // Upstream #1079 / #1081: audio shorter than 1 video frame (640 samples @ 16kHz/25fps) is rejected
+    let too_short = vec![0.1f32; 639];
+    assert!(AudioProcessor::extract_features_checked(&too_short, 25.0).is_err());
+
+    let one_frame = vec![0.1f32; 640];
+    let seq = AudioProcessor::extract_features_checked(&one_frame, 25.0).unwrap();
+    assert_eq!(seq.total_frames, 1);
+}
+
+#[test]
+fn test_checkpoint_dir_normalization_and_validation() {
+    let norm = WeightsInspector::normalize_checkpoint_dir("  \"./checkpoints\"  ").unwrap();
+    assert_eq!(norm.to_str().unwrap(), "./checkpoints");
+
+    let norm_single = WeightsInspector::normalize_checkpoint_dir("'/tmp/ckpts'").unwrap();
+    assert_eq!(norm_single.to_str().unwrap(), "/tmp/ckpts");
+
+    assert!(WeightsInspector::normalize_checkpoint_dir("   ").is_err());
+    assert!(WeightsInspector::validate_safetensors("/nonexistent/model.safetensors", &["audio2pose"]).is_err());
+
+    let empty_file = NamedTempFile::new().unwrap();
+    assert!(WeightsInspector::validate_safetensors(empty_file.path(), &[]).is_err());
+}
+
+#[test]
+fn test_mux_rejects_inplace_edit() {
+    let p = std::path::Path::new("/tmp/same_file.mp4");
+    assert!(FaceRenderer::mux_video_audio("frame_%04d.png", p, p, 25.0).is_err());
+}

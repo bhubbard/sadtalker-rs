@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use image::{DynamicImage, GenericImageView, ImageReader};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -30,6 +30,9 @@ impl FaceRenderer {
             .with_context(|| "Failed to decode image")?;
 
         let (orig_width, orig_height) = img.dimensions();
+        if orig_width == 0 || orig_height == 0 {
+            bail!("Source image has zero dimensions: {}x{}", orig_width, orig_height);
+        }
 
         // Standard center crop calculation around face
         let min_dim = orig_width.min(orig_height);
@@ -64,8 +67,16 @@ impl FaceRenderer {
         output_mp4: &Path,
         fps: f32,
     ) -> Result<()> {
+        if output_mp4 == audio_path {
+            bail!(
+                "Output path {:?} cannot match input audio path (FFmpeg cannot edit files in-place)",
+                output_mp4
+            );
+        }
+
         let mut cmd = Command::new("ffmpeg");
         cmd.args([
+            "-nostdin",
             "-y",
             "-r",
             &fps.to_string(),
@@ -86,7 +97,7 @@ impl FaceRenderer {
         let output = cmd.output().with_context(|| "Failed to execute ffmpeg process")?;
         if !output.status.success() {
             let err_msg = String::from_utf8_lossy(&output.stderr);
-            anyhow::bail!("FFmpeg encoding failed: {}", err_msg);
+            bail!("FFmpeg encoding failed: {}", err_msg);
         }
 
         Ok(())
